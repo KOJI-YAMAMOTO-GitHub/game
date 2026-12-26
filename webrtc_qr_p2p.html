@@ -1,0 +1,1477 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ババ抜き">
+  <title>オフライン ババ抜き (WebRTC P2P)</title>
+
+  <!-- 動的ManifestはJS内でdata URLとして注入 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <style>
+    /* システムテーマ（ライト/ダーク）に自動適応するモノクロ・ワイヤーフレーム */
+    :root {
+      color-scheme: light dark;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --border: 1px solid currentColor;
+      --border-muted: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+      --border-strong: 2px solid currentColor;
+      --surface-muted: color-mix(in srgb, currentColor 5%, transparent);
+      --surface-active: color-mix(in srgb, currentColor 12%, transparent);
+      --radius: 4px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: Canvas;
+      color: CanvasText;
+      line-height: 1.45;
+      padding: 12px;
+      max-width: 640px;
+      margin: 0 auto;
+    }
+
+    .hidden { display: none !important; }
+    .mono { font-family: var(--font-mono); }
+    .text-sm { font-size: 0.82rem; }
+    .text-xs { font-size: 0.72rem; }
+    .muted { opacity: 0.7; }
+
+    /* ヘッダー・バー */
+    header {
+      border-bottom: var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    header h1 {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      border: var(--border);
+      padding: 6px 10px;
+      border-radius: var(--radius);
+      margin-bottom: 12px;
+      font-size: 0.78rem;
+      background-color: var(--surface-muted);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      border: var(--border);
+      display: inline-block;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .dot.solid { background-color: currentColor; }
+    .dot.spin { border-style: dashed; animation: spin 1.8s linear infinite; }
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+
+    /* パネル */
+    .panel {
+      border: var(--border-muted);
+      border-radius: var(--radius);
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .panel.active {
+      border: var(--border);
+    }
+    .panel-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      border: var(--border);
+      padding: 1px 5px;
+      border-radius: 2px;
+      vertical-align: middle;
+    }
+    .badge.invert {
+      background-color: CanvasText;
+      color: Canvas;
+    }
+
+    /* ボタン・入力 */
+    button {
+      font-family: var(--font-sans);
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: CanvasText;
+      background-color: transparent;
+      border: var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      min-height: 40px;
+    }
+    button:hover:not(:disabled) { background-color: var(--surface-active); }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
+    button.primary {
+      background-color: CanvasText;
+      color: Canvas;
+    }
+    button.primary:hover:not(:disabled) {
+      background-color: CanvasText;
+      opacity: 0.88;
+    }
+    button.small {
+      padding: 5px 9px;
+      font-size: 0.74rem;
+      width: auto;
+      min-height: 30px;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .btn-row button { flex: 1; }
+
+    input[type="text"], textarea {
+      width: 100%;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: CanvasText;
+      background-color: var(--surface-muted);
+      border: var(--border-muted);
+      border-radius: var(--radius);
+      padding: 8px;
+    }
+    input[type="text"]:focus, textarea:focus {
+      outline: none;
+      border-color: CanvasText;
+    }
+
+    /* トースト通知 */
+    .toast {
+      border: var(--border);
+      border-left-width: 4px;
+      padding: 8px 10px;
+      font-size: 0.8rem;
+      margin-bottom: 10px;
+      border-radius: var(--radius);
+      background-color: var(--surface-muted);
+    }
+
+    /* QR表示（読み取り精度のため白背景・黒QR固定） */
+    .qr-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 10px 0;
+    }
+    .qr-box {
+      background-color: #ffffff;
+      padding: 10px;
+      border: 1px solid #000000;
+      border-radius: var(--radius);
+      display: inline-block;
+    }
+    .qr-box img, .qr-box canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+
+    .scanner-container {
+      width: 100%;
+      border: var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin: 8px 0;
+      background-color: #000;
+    }
+
+    .divider {
+      text-align: center;
+      font-size: 0.7rem;
+      opacity: 0.55;
+      margin: 8px 0;
+    }
+
+    /* プレイヤー一覧（ロビー & ゲーム中） */
+    .peer-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .peer-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 10px;
+      border: var(--border-muted);
+      border-radius: var(--radius);
+      font-size: 0.82rem;
+    }
+
+    .players-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .player-card {
+      border: var(--border-muted);
+      border-radius: var(--radius);
+      padding: 8px;
+      font-size: 0.78rem;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .player-card.current-turn {
+      border: var(--border-strong);
+      background-color: var(--surface-active);
+    }
+    .player-card.finished {
+      opacity: 0.5;
+      border-style: dashed;
+    }
+
+    /* カード（手札 & 山札バック） */
+    .cards-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: center;
+    }
+    .card-tile {
+      width: 48px;
+      height: 68px;
+      border: var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      background-color: Canvas;
+      color: CanvasText;
+      user-select: none;
+    }
+    .card-tile .suit { font-size: 0.95rem; line-height: 1; }
+    .card-tile .rank { font-size: 1.05rem; line-height: 1.2; }
+    .card-tile.joker {
+      border: var(--border-strong);
+      background-color: CanvasText;
+      color: Canvas;
+    }
+
+    .card-back {
+      width: 48px;
+      height: 68px;
+      border: var(--border);
+      border-radius: var(--radius);
+      background-color: var(--surface-muted);
+      background-image: repeating-linear-gradient(
+        45deg,
+        transparent,
+        transparent 5px,
+        color-mix(in srgb, currentColor 12%, transparent) 5px,
+        color-mix(in srgb, currentColor 12%, transparent) 6px
+      );
+      color: CanvasText;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    .card-back:hover {
+      transform: translateY(-4px);
+      border: var(--border-strong);
+    }
+    .card-back:active {
+      transform: translateY(-1px) scale(0.97);
+    }
+
+    /* ログ & 折りたたみ */
+    .log-box {
+      border: var(--border-muted);
+      border-radius: var(--radius);
+      max-height: 150px;
+      overflow-y: auto;
+      padding: 6px 8px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      background-color: var(--surface-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .log-entry {
+      border-bottom: var(--border-muted);
+      padding-bottom: 3px;
+      word-break: break-word;
+    }
+    .log-entry:last-child { border-bottom: none; }
+
+    details summary {
+      cursor: pointer;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 4px 0;
+      user-select: none;
+    }
+
+    .ranking-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 10px 0;
+    }
+    .ranking-list li {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border: var(--border);
+      border-radius: var(--radius);
+      font-weight: 600;
+      font-size: 0.86rem;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ヘッダー -->
+  <header>
+    <div>
+      <h1>オフライン ババ抜き</h1>
+      <p class="text-xs muted">WebRTC P2P / スター型 / QR手動シグナリング</p>
+    </div>
+    <button id="btn-reset" class="small">リセット</button>
+  </header>
+
+  <!-- 通知トースト -->
+  <div id="toast-box" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- ステータスバー -->
+  <div class="status-bar">
+    <div>
+      <span id="status-dot" class="dot"></span>
+      <strong id="status-text">役割未選択</strong>
+    </div>
+    <div class="mono text-xs" id="status-peers">接続数: 0</div>
+  </div>
+
+  <!-- ==================== 役割選択（初期画面） ==================== -->
+  <section id="view-role" class="panel active">
+    <div class="panel-title">
+      <span><span class="badge">STEP 0</span> 参加方法を選択</span>
+    </div>
+    <div style="margin-bottom:10px;">
+      <label class="text-xs muted" for="player-name-input">あなたの表示名</label>
+      <input type="text" id="player-name-input" placeholder="例: たろう" maxlength="12" style="margin-top:4px;">
+    </div>
+    <p class="text-xs muted" style="margin-bottom:10px;">
+      同じWi-Fi（またはスマホのテザリング）に接続した2台以上で遊びます。1台が「ホスト」、残りが「ゲスト」を選びます。
+    </p>
+    <div class="btn-row">
+      <button id="btn-choose-host" class="primary">ホスト（親機）になる</button>
+      <button id="btn-choose-guest">ゲスト（子機）で参加</button>
+    </div>
+  </section>
+
+  <!-- ==================== ホスト ロビー画面 ==================== -->
+  <section id="view-host-lobby" class="hidden">
+    <div class="panel active">
+      <div class="panel-title">
+        <span><span class="badge">HOST</span> 参加ゲスト一覧</span>
+        <span class="mono text-xs" id="host-player-count">1人</span>
+      </div>
+      <div id="host-peer-list" class="peer-list" style="margin-bottom:10px;"></div>
+      <div class="btn-row">
+        <button id="btn-host-add-guest">＋ ゲストを追加招待</button>
+        <button id="btn-host-start-game" class="primary" disabled>ゲーム開始</button>
+      </div>
+      <p class="text-xs muted">※ 2人以上（ホスト＋ゲスト1人以上）接続すると開始できます。</p>
+    </div>
+
+    <!-- 招待用 Offer / Answer パネル -->
+    <div id="host-invite-panel" class="panel hidden active">
+      <div class="panel-title">
+        <span id="host-invite-title">ゲスト招待中...</span>
+        <button id="btn-host-cancel-invite" class="small">閉じる</button>
+      </div>
+      <p class="text-xs muted" style="margin-bottom:6px;">
+        ① このQRコードをゲストに読み取らせてください。
+      </p>
+      <div class="qr-wrapper">
+        <div id="host-qr-box" class="qr-box"></div>
+        <div id="host-offer-meta" class="mono text-xs muted" style="margin-top:4px;"></div>
+      </div>
+      <textarea id="host-offer-text" rows="2" readonly></textarea>
+      <div style="margin:6px 0 10px;">
+        <button id="btn-host-copy-offer" class="small">Offer文字列をコピー</button>
+      </div>
+
+      <p class="text-xs muted" style="margin-bottom:6px;">
+        ② ゲストに表示されたAnswer QRコードを読み取るか、貼り付けて接続します。
+      </p>
+      <div class="btn-row">
+        <button id="btn-host-scan-start">カメラでAnswerを読む</button>
+        <button id="btn-host-scan-stop" class="hidden">カメラ停止</button>
+      </div>
+      <div id="host-scanner" class="scanner-container hidden"></div>
+      <div class="divider">またはテキスト貼り付け</div>
+      <textarea id="host-answer-input" rows="2" placeholder="ゲストのAnswer文字列を貼り付け"></textarea>
+      <div style="margin-top:6px;">
+        <button id="btn-host-apply-answer" class="primary">Answerを適用して接続</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== ゲスト ロビー画面 ==================== -->
+  <section id="view-guest-lobby" class="hidden">
+    <div class="panel active">
+      <div class="panel-title">
+        <span><span class="badge">GUEST</span> ホストへ接続</span>
+      </div>
+      <p class="text-xs muted" style="margin-bottom:8px;">
+        ① ホストの招待QRコードを読み取るか、Offer文字列を貼り付けてください。
+      </p>
+      <div class="btn-row">
+        <button id="btn-guest-scan-start">カメラでOfferを読む</button>
+        <button id="btn-guest-scan-stop" class="hidden">カメラ停止</button>
+      </div>
+      <div id="guest-scanner" class="scanner-container hidden"></div>
+      <div class="divider">またはテキスト貼り付け</div>
+      <textarea id="guest-offer-input" rows="2" placeholder="ホストのOffer文字列を貼り付け"></textarea>
+      <div style="margin-top:8px;">
+        <button id="btn-guest-make-answer" class="primary">Answerコードを生成</button>
+      </div>
+    </div>
+
+    <div id="guest-answer-panel" class="panel hidden active">
+      <div class="panel-title">
+        <span>② Answer QRコードをホストに見せる</span>
+      </div>
+      <div class="qr-wrapper">
+        <div id="guest-qr-box" class="qr-box"></div>
+        <div id="guest-answer-meta" class="mono text-xs muted" style="margin-top:4px;"></div>
+      </div>
+      <textarea id="guest-answer-text" rows="2" readonly></textarea>
+      <div style="margin-top:6px;">
+        <button id="btn-guest-copy-answer" class="small">Answer文字列をコピー</button>
+      </div>
+    </div>
+
+    <div id="guest-waiting-panel" class="panel hidden active">
+      <div class="panel-title">
+        <span>接続完了！ホストの開始待ち…</span>
+      </div>
+      <p class="text-xs muted">全員が接続し、ホストが「ゲーム開始」を押すと自動で画面が切り替わります。</p>
+    </div>
+  </section>
+
+  <!-- ==================== ゲーム画面（共通） ==================== -->
+  <section id="view-game" class="hidden">
+    <!-- 全プレイヤー状態 -->
+    <div class="players-grid" id="game-players-grid"></div>
+
+    <!-- 結果発表（ゲーム終了時） -->
+    <div id="game-over-panel" class="panel active hidden">
+      <div class="panel-title">
+        <span>ゲーム終了！最終順位</span>
+      </div>
+      <ul id="game-ranking-list" class="ranking-list"></ul>
+      <div id="host-restart-area" class="hidden">
+        <button id="btn-host-restart" class="primary">もう一度遊ぶ</button>
+      </div>
+      <p id="guest-restart-wait" class="text-xs muted hidden">ホストの再開操作を待っています…</p>
+    </div>
+
+    <!-- アクションエリア（引く / 待ち） -->
+    <div id="game-action-panel" class="panel active">
+      <div class="panel-title">
+        <span id="turn-banner">ターン情報</span>
+        <span class="badge" id="my-rank-badge" style="display:none;"></span>
+      </div>
+      <p id="action-subtitle" class="text-xs muted" style="margin-bottom:10px;"></p>
+      <div id="draw-cards-area" class="cards-row"></div>
+    </div>
+
+    <!-- 自分の手札 -->
+    <div class="panel">
+      <div class="panel-title">
+        <span>あなたの手札</span>
+        <span class="mono text-xs" id="my-hand-count">0枚</span>
+      </div>
+      <div id="my-hand-area" class="cards-row"></div>
+    </div>
+
+    <!-- 行動ログ（折りたたみ） -->
+    <div class="panel">
+      <details open>
+        <summary>行動ログ</summary>
+        <div id="game-log-box" class="log-box" style="margin-top:6px;"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- ==================== PWA / オフライン設定ドロワー ==================== -->
+  <div class="panel">
+    <details>
+      <summary>PWA / オフライン起動・配布用ファイル</summary>
+      <p class="text-xs muted" style="margin:6px 0 8px;">
+        オンライン時に一度開いてキャッシュしておけば、圏外でも起動できます。
+        GitHub Pages 等に永続的なPWAとして配置する場合は、以下のボタンから <code>sw.js</code> と <code>manifest.json</code> をダウンロードして同じフォルダに置いてください。
+      </p>
+      <div class="btn-row" style="margin-bottom:4px;">
+        <button id="btn-dl-sw" class="small">sw.js を保存</button>
+        <button id="btn-dl-manifest" class="small">manifest.json を保存</button>
+      </div>
+      <div id="pwa-status" class="mono text-xs muted">Service Worker: 確認中...</div>
+    </details>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. PWA (動的Manifest注入 & Service Worker 登録 / ダウンロード)
+    // =========================================================================
+    const MANIFEST_OBJ = {
+      name: "オフライン ババ抜き",
+      short_name: "ババ抜き",
+      start_url: "./index.html",
+      display: "standalone",
+      background_color: "#000000",
+      theme_color: "#000000",
+      description: "WebRTC P2PとQRコードで遊ぶ完全オフラインのババ抜き",
+      icons: []
+    };
+
+    const SW_CODE = `
+const CACHE_NAME = 'old-maid-p2p-v1';
+const ASSETS = [
+  './',
+  './index.html',
+  'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
+  'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js'
+];
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).catch(() => {}));
+  self.skipWaiting();
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(
+    keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+  )));
+  self.clients.claim();
+});
+self.addEventListener('fetch', (e) => {
+  e.respondWith(
+    caches.match(e.request).then((res) => res || fetch(e.request).catch(() => caches.match('./')))
+  );
+});
+`.trim();
+
+    function initPWA() {
+      // ManifestをData URLで注入
+      const manifestLink = document.createElement('link');
+      manifestLink.rel = 'manifest';
+      manifestLink.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(MANIFEST_OBJ));
+      document.head.appendChild(manifestLink);
+
+      const statusEl = document.getElementById('pwa-status');
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+        const blob = new Blob([SW_CODE], { type: 'text/javascript' });
+        const swUrl = URL.createObjectURL(blob);
+        navigator.serviceWorker.register(swUrl)
+          .then(() => { statusEl.textContent = 'Service Worker: 登録済み (Blob)'; })
+          .catch(() => { statusEl.textContent = 'Service Worker: 未登録 (GitHub Pages等で sw.js 配置を推奨)'; });
+      } else {
+        statusEl.textContent = 'Service Worker: HTTPSまたはlocalhost環境で利用可能';
+      }
+    }
+
+    function downloadTextFile(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    // =========================================================================
+    // 2. 共通状態 & DOM ユーティリティ
+    // =========================================================================
+    const el = (id) => document.getElementById(id);
+
+    let role = null;             // 'host' | 'guest'
+    let myId = 'host';
+    let myName = 'ホスト';
+
+    // ホスト用: 複数ゲスト管理 Map (peerId -> { id, pc, dc, name, status })
+    const hostPeers = new Map();
+    let pendingInvite = null;    // { id, pc, dc }
+    let nextGuestSeq = 1;
+
+    // ゲスト用: 単一ホスト接続
+    let guestPc = null;
+    let guestDc = null;
+
+    // スキャナー
+    let hostScanner = null;
+    let guestScanner = null;
+
+    // ゲーム状態（ホストが権威的に保持）
+    let gameState = null;
+
+    function showToast(msg, isError = false) {
+      const box = el('toast-box');
+      box.textContent = (isError ? '⚠ ' : 'ℹ ') + msg;
+      box.classList.remove('hidden');
+      clearTimeout(box._t);
+      box._t = setTimeout(() => box.classList.add('hidden'), 5000);
+    }
+
+    function setStatus(label, mode = 'idle') {
+      el('status-text').textContent = label;
+      const dot = el('status-dot');
+      dot.className = 'dot';
+      if (mode === 'connected') dot.classList.add('solid');
+      if (mode === 'connecting') dot.classList.add('spin');
+    }
+
+    function updatePeerCountBadge() {
+      if (role === 'host') {
+        let connected = 0;
+        hostPeers.forEach((p) => { if (p.status === 'connected') connected++; });
+        el('status-peers').textContent = `参加: ${connected + 1}人`;
+        el('host-player-count').textContent = `${connected + 1}人 (ホスト含む)`;
+        el('btn-host-start-game').disabled = connected < 1;
+      } else if (role === 'guest') {
+        el('status-peers').textContent = guestDc && guestDc.readyState === 'open' ? 'ホスト接続中' : '未接続';
+      } else {
+        el('status-peers').textContent = '接続数: 0';
+      }
+    }
+
+    function copyTextFrom(id) {
+      const target = el(id);
+      if (!target || !target.value) return;
+      target.select();
+      target.setSelectionRange(0, 99999);
+      try {
+        document.execCommand('copy');
+        showToast('コピーしました。');
+      } catch (_) {
+        showToast('コピーに失敗しました。手動で選択してください。', true);
+      }
+    }
+
+    // =========================================================================
+    // 3. SDP 削ぎ落とし & 圧縮 (QRコード読みやすさ最優先)
+    // =========================================================================
+    function minifySDP(sdp) {
+      const keepPrefixes = [
+        'v=', 'o=', 's=', 't=', 'm=', 'c=',
+        'a=ice-ufrag:', 'a=ice-pwd:', 'a=fingerprint:',
+        'a=setup:', 'a=mid:', 'a=sctp-port:', 'a=max-message-size:'
+      ];
+      return sdp.split(/\r?\n/).filter((line) => {
+        if (!line) return false;
+        if (keepPrefixes.some((p) => line.startsWith(p))) return true;
+        // LAN内ホスト候補のみ残して大幅短縮
+        if (line.startsWith('a=candidate:') && line.includes(' typ host')) return true;
+        return false;
+      }).join('\r\n') + '\r\n';
+    }
+
+    function toBase64Url(buf) {
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function fromBase64Url(str) {
+      let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    async function encodeSDP(desc) {
+      const payload = JSON.stringify({
+        t: desc.type === 'offer' ? 'o' : 'a',
+        s: minifySDP(desc.sdp)
+      });
+
+      if (typeof CompressionStream !== 'undefined') {
+        try {
+          const stream = new Blob([payload]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+          const buf = await new Response(stream).arrayBuffer();
+          return 'Z:' + toBase64Url(buf);
+        } catch (_) {}
+      }
+      const bytes = new TextEncoder().encode(payload);
+      return 'P:' + toBase64Url(bytes.buffer);
+    }
+
+    async function decodeSDP(raw) {
+      const text = raw.trim();
+      if (!text) throw new Error('コードが空です。');
+      let jsonStr = '';
+      if (text.startsWith('Z:')) {
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('このブラウザは圧縮SDPの展開に対応していません。');
+        }
+        const buf = fromBase64Url(text.slice(2));
+        const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        jsonStr = await new Response(stream).text();
+      } else if (text.startsWith('P:')) {
+        const buf = fromBase64Url(text.slice(2));
+        jsonStr = new TextDecoder().decode(buf);
+      } else {
+        jsonStr = text;
+      }
+      const obj = JSON.parse(jsonStr);
+      if (obj.t && obj.s) return { type: obj.t === 'o' ? 'offer' : 'answer', sdp: obj.s };
+      if (obj.type && obj.sdp) return { type: obj.type, sdp: obj.sdp };
+      throw new Error('無効なSDP形式です。');
+    }
+
+    function waitForIceComplete(pc, timeoutMs = 3500) {
+      if (pc.iceGatheringState === 'complete') return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pc.removeEventListener('icegatheringstatechange', onState);
+          resolve();
+        }, timeoutMs);
+        function onState() {
+          if (pc.iceGatheringState === 'complete') {
+            clearTimeout(timer);
+            pc.removeEventListener('icegatheringstatechange', onState);
+            resolve();
+          }
+        }
+        pc.addEventListener('icegatheringstatechange', onState);
+      });
+    }
+
+    function drawQR(containerId, text, metaId) {
+      const box = el(containerId);
+      box.innerHTML = '';
+      if (typeof QRCode === 'undefined') {
+        el(metaId).textContent = `QRライブラリ未読込 (${text.length}文字): 下のテキストを使用`;
+        return;
+      }
+      try {
+        new QRCode(box, {
+          text,
+          width: 220,
+          height: 220,
+          colorDark: '#000000',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.L
+        });
+        el(metaId).textContent = `圧縮後: ${text.length} 文字`;
+      } catch (_) {
+        el(metaId).textContent = `QR生成上限超過 (${text.length}文字): テキストコピーを使用`;
+      }
+    }
+
+    // =========================================================================
+    // 4. カメラ QR スキャナー
+    // =========================================================================
+    async function startScanner(targetRole) {
+      const isHost = targetRole === 'host';
+      const boxId = isHost ? 'host-scanner' : 'guest-scanner';
+      const btnStart = el(isHost ? 'btn-host-scan-start' : 'btn-guest-scan-start');
+      const btnStop = el(isHost ? 'btn-host-scan-stop' : 'btn-guest-scan-stop');
+      const inputEl = el(isHost ? 'host-answer-input' : 'guest-offer-input');
+
+      if (typeof Html5Qrcode === 'undefined') {
+        showToast('QRスキャナを読み込めませんでした。テキスト貼り付けをご利用ください。', true);
+        return;
+      }
+
+      el(boxId).classList.remove('hidden');
+      btnStart.classList.add('hidden');
+      btnStop.classList.remove('hidden');
+
+      const scanner = new Html5Qrcode(boxId);
+      if (isHost) hostScanner = scanner;
+      else guestScanner = scanner;
+
+      try {
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 200, height: 200 } },
+          async (decoded) => {
+            inputEl.value = decoded;
+            await stopScanner(targetRole);
+            showToast('QRコードを読み取りました。');
+            if (isHost) el('btn-host-apply-answer').click();
+            else el('btn-guest-make-answer').click();
+          },
+          () => {}
+        );
+      } catch (_) {
+        el(boxId).classList.add('hidden');
+        btnStart.classList.remove('hidden');
+        btnStop.classList.add('hidden');
+        showToast('カメラを起動できませんでした。下のテキスト貼り付けをご利用ください。', true);
+      }
+    }
+
+    async function stopScanner(targetRole) {
+      const isHost = targetRole === 'host';
+      const scanner = isHost ? hostScanner : guestScanner;
+      const boxId = isHost ? 'host-scanner' : 'guest-scanner';
+      const btnStart = el(isHost ? 'btn-host-scan-start' : 'btn-guest-scan-start');
+      const btnStop = el(isHost ? 'btn-host-scan-stop' : 'btn-guest-scan-stop');
+      if (scanner) {
+        try {
+          if (scanner.isScanning) await scanner.stop();
+          scanner.clear();
+        } catch (_) {}
+        if (isHost) hostScanner = null;
+        else guestScanner = null;
+      }
+      el(boxId).classList.add('hidden');
+      btnStart.classList.remove('hidden');
+      btnStop.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 5. ホスト側: スター型マルチピア接続管理 (Map)
+    // =========================================================================
+    function renderHostPeerList() {
+      const list = el('host-peer-list');
+      list.innerHTML = '';
+
+      // ホスト自身
+      const selfItem = document.createElement('div');
+      selfItem.className = 'peer-item';
+      selfItem.innerHTML = `<span><strong>${escapeHtml(myName)}</strong> <span class="badge">HOST</span></span><span class="mono text-xs">準備完了</span>`;
+      list.appendChild(selfItem);
+
+      hostPeers.forEach((peer) => {
+        const item = document.createElement('div');
+        item.className = 'peer-item';
+        const statusText = peer.status === 'connected' ? '接続済み' : peer.status === 'connecting' ? '接続中…' : '切断';
+        item.innerHTML = `<span><strong>${escapeHtml(peer.name)}</strong> <span class="badge">${peer.id}</span></span><span class="mono text-xs">${statusText}</span>`;
+        list.appendChild(item);
+      });
+
+      updatePeerCountBadge();
+    }
+
+    async function hostCreateInvite() {
+      const guestId = 'G' + nextGuestSeq++;
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      const dc = pc.createDataChannel('old-maid', { ordered: true });
+      const peerObj = { id: guestId, pc, dc, name: `ゲスト${guestId.slice(1)}`, status: 'connecting' };
+      pendingInvite = peerObj;
+
+      dc.onopen = () => {
+        peerObj.status = 'connected';
+        hostPeers.set(guestId, peerObj);
+        pendingInvite = null;
+        el('host-invite-panel').classList.add('hidden');
+        stopScanner('host');
+        renderHostPeerList();
+        showToast(`${peerObj.name} が接続しました！`);
+      };
+
+      dc.onclose = () => {
+        peerObj.status = 'disconnected';
+        renderHostPeerList();
+        showToast(`${peerObj.name} が切断されました。`, true);
+      };
+
+      dc.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          handleHostMessage(guestId, msg);
+        } catch (_) {}
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          peerObj.status = 'disconnected';
+          renderHostPeerList();
+        }
+      };
+
+      el('host-invite-title').textContent = `${peerObj.name} (${guestId}) を招待中`;
+      el('host-offer-text').value = '';
+      el('host-answer-input').value = '';
+      el('host-qr-box').innerHTML = '';
+      el('host-offer-meta').textContent = 'ICE候補収集中…';
+      el('host-invite-panel').classList.remove('hidden');
+
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await waitForIceComplete(pc);
+        const encoded = await encodeSDP(pc.localDescription);
+        el('host-offer-text').value = encoded;
+        drawQR('host-qr-box', encoded, 'host-offer-meta');
+      } catch (err) {
+        showToast('Offer生成エラー: ' + err.message, true);
+      }
+    }
+
+    async function hostApplyAnswer() {
+      if (!pendingInvite) {
+        showToast('先に「＋ ゲストを追加招待」を押してください。', true);
+        return;
+      }
+      const raw = el('host-answer-input').value.trim();
+      if (!raw) {
+        showToast('Answerコードを入力または読み取ってください。', true);
+        return;
+      }
+      try {
+        const desc = await decodeSDP(raw);
+        if (desc.type !== 'answer') throw new Error('Answerコードではありません。');
+        await pendingInvite.pc.setRemoteDescription(new RTCSessionDescription(desc));
+        showToast('Answerを適用しました。接続確立を待機中…');
+      } catch (err) {
+        showToast('接続失敗: ' + err.message, true);
+      }
+    }
+
+    function handleHostMessage(fromId, msg) {
+      const peer = hostPeers.get(fromId);
+      if (!peer) return;
+
+      if (msg.type === 'hello' && msg.name) {
+        peer.name = String(msg.name).slice(0, 12);
+        renderHostPeerList();
+        return;
+      }
+      if (msg.type === 'draw' && typeof msg.slotIndex === 'number') {
+        hostProcessDraw(fromId, msg.slotIndex);
+      }
+    }
+
+    // =========================================================================
+    // 6. ゲスト側: ホストへの単一接続
+    // =========================================================================
+    async function guestCreateAnswer() {
+      const raw = el('guest-offer-input').value.trim();
+      if (!raw) {
+        showToast('Offerコードを入力または読み取ってください。', true);
+        return;
+      }
+      try {
+        const offerDesc = await decodeSDP(raw);
+        if (offerDesc.type !== 'offer') throw new Error('Offerコードではありません。');
+
+        if (guestPc) { try { guestPc.close(); } catch (_) {} }
+        guestPc = new RTCPeerConnection({ iceServers: [] });
+        setStatus('接続準備中…', 'connecting');
+
+        guestPc.ondatachannel = (event) => {
+          guestDc = event.channel;
+          guestDc.onopen = () => {
+            setStatus('ホストと接続済み', 'connected');
+            updatePeerCountBadge();
+            el('guest-answer-panel').classList.add('hidden');
+            el('guest-waiting-panel').classList.remove('hidden');
+            // 自分の名前をホストに送信
+            guestDc.send(JSON.stringify({ type: 'hello', name: myName }));
+            showToast('ホストと接続しました！');
+          };
+          guestDc.onclose = () => {
+            setStatus('切断されました', 'idle');
+            updatePeerCountBadge();
+            showToast('ホストとの接続が切れました。', true);
+          };
+          guestDc.onmessage = (e) => {
+            try {
+              const msg = JSON.parse(e.data);
+              if (msg.type === 'state') {
+                renderGameView(msg.payload);
+              }
+            } catch (_) {}
+          };
+        };
+
+        await guestPc.setRemoteDescription(new RTCSessionDescription(offerDesc));
+        const answer = await guestPc.createAnswer();
+        await guestPc.setLocalDescription(answer);
+        await waitForIceComplete(guestPc);
+
+        const encoded = await encodeSDP(guestPc.localDescription);
+        el('guest-answer-text').value = encoded;
+        el('guest-answer-panel').classList.remove('hidden');
+        drawQR('guest-qr-box', encoded, 'guest-answer-meta');
+        showToast('Answerを生成しました。ホストに読み取らせてください。');
+      } catch (err) {
+        setStatus('エラー', 'idle');
+        showToast('Answer生成失敗: ' + err.message, true);
+      }
+    }
+
+    // =========================================================================
+    // 7. ババ抜き（Old Maid）ゲームロジック（ホスト権威）
+    // =========================================================================
+    const SUITS = ['♠', '♥', '♦', '♣'];
+    const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+
+    function createDeck() {
+      const deck = [];
+      for (const s of SUITS) {
+        for (const r of RANKS) {
+          deck.push({ suit: s, rank: r });
+        }
+      }
+      deck.push({ suit: '★', rank: 'JOKER' });
+      // Fisher-Yates シャッフル
+      for (let i = deck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+      }
+      return deck;
+    }
+
+    function discardPairs(hand) {
+      const counts = new Map();
+      const kept = [];
+      const removedRanks = [];
+
+      // ランクごとに枚数を数えて偶数枚を捨てる
+      const byRank = new Map();
+      for (const card of hand) {
+        if (card.rank === 'JOKER') {
+          kept.push(card);
+          continue;
+        }
+        if (!byRank.has(card.rank)) byRank.set(card.rank, []);
+        byRank.get(card.rank).push(card);
+      }
+      byRank.forEach((cards, rank) => {
+        const pairs = Math.floor(cards.length / 2);
+        for (let i = 0; i < pairs; i++) removedRanks.push(rank);
+        if (cards.length % 2 === 1) kept.push(cards[cards.length - 1]);
+      });
+
+      // 手札をシャッフルして相手から位置を読まれないようにする
+      for (let i = kept.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [kept[i], kept[j]] = [kept[j], kept[i]];
+      }
+      return { hand: kept, removedRanks };
+    }
+
+    function getActivePlayerIds() {
+      return gameState.order.filter((id) => !gameState.rankings.includes(id));
+    }
+
+    function getTargetIdFor(drawerId) {
+      const active = getActivePlayerIds();
+      if (active.length < 2) return null;
+      const idx = active.indexOf(drawerId);
+      if (idx === -1) return null;
+      // 次のアクティブプレイヤーから引く
+      return active[(idx + 1) % active.length];
+    }
+
+    function hostStartGame() {
+      const players = [{ id: 'host', name: myName }];
+      hostPeers.forEach((p) => {
+        if (p.status === 'connected') players.push({ id: p.id, name: p.name });
+      });
+
+      if (players.length < 2) {
+        showToast('2人以上で開始できます。', true);
+        return;
+      }
+
+      const deck = createDeck();
+      const hands = {};
+      const names = {};
+      players.forEach((p) => {
+        hands[p.id] = [];
+        names[p.id] = p.name;
+      });
+
+      // 均等に配る
+      deck.forEach((card, i) => {
+        const pid = players[i % players.length].id;
+        hands[pid].push(card);
+      });
+
+      // 初期ペアを捨てる
+      const logs = ['ゲーム開始！カードを配り、ペアを捨てました。'];
+      const rankings = [];
+      players.forEach((p) => {
+        const res = discardPairs(hands[p.id]);
+        hands[p.id] = res.hand;
+        if (res.removedRanks.length > 0) {
+          logs.push(`${p.name}: ${res.removedRanks.length}組のペアを捨てました（残り${res.hand.length}枚）`);
+        }
+        if (res.hand.length === 0) {
+          rankings.push(p.id);
+          logs.push(`🎉 ${p.name} が最初に勝ち抜け！`);
+        }
+      });
+
+      const order = players.map((p) => p.id);
+      gameState = {
+        order,
+        names,
+        hands,
+        rankings,
+        turnIndex: 0,
+        logs,
+        gameOver: false
+      };
+
+      // 最初から0枚の人をスキップして最初のターン決定
+      advanceToNextActiveTurn(true);
+      checkGameOver();
+      broadcastGameState();
+    }
+
+    function advanceToNextActiveTurn(isInit = false) {
+      const active = getActivePlayerIds();
+      if (active.length <= 1) return;
+      if (!isInit) {
+        gameState.turnIndex = (gameState.turnIndex + 1) % gameState.order.length;
+      }
+      let guard = 0;
+      while (gameState.rankings.includes(gameState.order[gameState.turnIndex]) && guard < 20) {
+        gameState.turnIndex = (gameState.turnIndex + 1) % gameState.order.length;
+        guard++;
+      }
+    }
+
+    function checkGameOver() {
+      const active = getActivePlayerIds();
+      if (active.length === 1) {
+        const loserId = active[0];
+        if (!gameState.rankings.includes(loserId)) {
+          gameState.rankings.push(loserId);
+        }
+        gameState.gameOver = true;
+        gameState.logs.unshift(`ゲーム終了！ババ残り: ${gameState.names[loserId]}`);
+      } else if (active.length === 0) {
+        gameState.gameOver = true;
+      }
+    }
+
+    function hostProcessDraw(drawerId, slotIndex) {
+      if (!gameState || gameState.gameOver) return;
+      const currentTurnId = gameState.order[gameState.turnIndex];
+      if (drawerId !== currentTurnId) return;
+
+      const targetId = getTargetIdFor(drawerId);
+      if (!targetId) return;
+
+      const targetHand = gameState.hands[targetId];
+      if (slotIndex < 0 || slotIndex >= targetHand.length) return;
+
+      const drawnCard = targetHand.splice(slotIndex, 1)[0];
+      gameState.hands[drawerId].push(drawnCard);
+
+      const res = discardPairs(gameState.hands[drawerId]);
+      gameState.hands[drawerId] = res.hand;
+
+      const dName = gameState.names[drawerId];
+      const tName = gameState.names[targetId];
+      if (res.removedRanks.length > 0) {
+        gameState.logs.unshift(`${dName} が ${tName} から1枚引き、ペア（${res.removedRanks.join(',')}）を捨てました！`);
+      } else if (drawnCard.rank === 'JOKER') {
+        gameState.logs.unshift(`${dName} が ${tName} から1枚引きました…（ざわ…）`);
+      } else {
+        gameState.logs.unshift(`${dName} が ${tName} から1枚引きました。`);
+      }
+
+      // 勝ち抜け判定（引かれた側→引いた側）
+      if (gameState.hands[targetId].length === 0 && !gameState.rankings.includes(targetId)) {
+        gameState.rankings.push(targetId);
+        gameState.logs.unshift(`🎉 ${tName} が勝ち抜けました！（${gameState.rankings.length}位）`);
+      }
+      if (gameState.hands[drawerId].length === 0 && !gameState.rankings.includes(drawerId)) {
+        gameState.rankings.push(drawerId);
+        gameState.logs.unshift(`🎉 ${dName} が勝ち抜けました！（${gameState.rankings.length}位）`);
+      }
+
+      // ログは最新25件まで保持
+      if (gameState.logs.length > 25) gameState.logs.length = 25;
+
+      checkGameOver();
+      if (!gameState.gameOver) {
+        advanceToNextActiveTurn(false);
+      }
+      broadcastGameState();
+    }
+
+    function buildViewPayloadFor(viewerId) {
+      const currentTurnId = gameState.order[gameState.turnIndex];
+      const targetId = getTargetIdFor(currentTurnId);
+      return {
+        viewerId,
+        players: gameState.order.map((id) => ({
+          id,
+          name: gameState.names[id],
+          count: gameState.hands[id].length,
+          rank: gameState.rankings.indexOf(id) + 1 // 0なら未確定
+        })),
+        myHand: gameState.hands[viewerId] || [],
+        currentTurnId,
+        targetId,
+        targetCount: targetId ? gameState.hands[targetId].length : 0,
+        logs: gameState.logs,
+        gameOver: gameState.gameOver,
+        rankings: gameState.rankings.map((id) => ({ id, name: gameState.names[id] }))
+      };
+    }
+
+    function broadcastGameState() {
+      // ホスト自身を更新
+      renderGameView(buildViewPayloadFor('host'));
+
+      // 各ゲストに「自分の手札だけ」を含む個別ペイロードを送信
+      hostPeers.forEach((peer, peerId) => {
+        if (peer.dc && peer.dc.readyState === 'open') {
+          try {
+            peer.dc.send(JSON.stringify({
+              type: 'state',
+              payload: buildViewPayloadFor(peerId)
+            }));
+          } catch (_) {}
+        }
+      });
+    }
+
+    // =========================================================================
+    // 8. ゲーム画面描画（ホスト・ゲスト共通）
+    // =========================================================================
+    function renderGameView(view) {
+      el('view-role').classList.add('hidden');
+      el('view-host-lobby').classList.add('hidden');
+      el('view-guest-lobby').classList.add('hidden');
+      el('view-game').classList.remove('hidden');
+
+      const isMyTurn = !view.gameOver && view.currentTurnId === view.viewerId;
+      const turnPlayer = view.players.find((p) => p.id === view.currentTurnId);
+      const targetPlayer = view.players.find((p) => p.id === view.targetId);
+
+      // プレイヤーカード一覧
+      const grid = el('game-players-grid');
+      grid.innerHTML = '';
+      view.players.forEach((p) => {
+        const card = document.createElement('div');
+        card.className = 'player-card';
+        if (!view.gameOver && p.id === view.currentTurnId) card.classList.add('current-turn');
+        if (p.rank > 0) card.classList.add('finished');
+
+        const youTag = p.id === view.viewerId ? ' (あなた)' : '';
+        const statusLine = p.rank > 0
+          ? `<span class="badge invert">${p.rank}位</span>`
+          : `残り ${p.count} 枚`;
+        card.innerHTML = `<strong>${escapeHtml(p.name)}${youTag}</strong><div>${statusLine}</div>`;
+        grid.appendChild(card);
+      });
+
+      // 自分の順位バッジ
+      const me = view.players.find((p) => p.id === view.viewerId);
+      const rankBadge = el('my-rank-badge');
+      if (me && me.rank > 0) {
+        rankBadge.textContent = `${me.rank}位`;
+        rankBadge.style.display = 'inline-block';
+      } else {
+        rankBadge.style.display = 'none';
+      }
+
+      // ゲーム終了画面
+      if (view.gameOver) {
+        el('game-over-panel').classList.remove('hidden');
+        el('game-action-panel').classList.add('hidden');
+        const rList = el('game-ranking-list');
+        rList.innerHTML = '';
+        view.rankings.forEach((r, idx) => {
+          const li = document.createElement('li');
+          const isLast = idx === view.rankings.length - 1;
+          li.innerHTML = `<span>${idx + 1}位: ${escapeHtml(r.name)}</span><span>${isLast ? '★ ババ残り' : '勝ち抜け'}</span>`;
+          rList.appendChild(li);
+        });
+        if (role === 'host') {
+          el('host-restart-area').classList.remove('hidden');
+          el('guest-restart-wait').classList.add('hidden');
+        } else {
+          el('host-restart-area').classList.add('hidden');
+          el('guest-restart-wait').classList.remove('hidden');
+        }
+      } else {
+        el('game-over-panel').classList.add('hidden');
+        el('game-action-panel').classList.remove('hidden');
+
+        const drawArea = el('draw-cards-area');
+        drawArea.innerHTML = '';
+        if (isMyTurn && targetPlayer) {
+          el('turn-banner').textContent = `あなたのターン！`;
+          el('action-subtitle').textContent = `${targetPlayer.name} の手札から1枚タップして引いてください。`;
+          for (let i = 0; i < view.targetCount; i++) {
+            const btn = document.createElement('div');
+            btn.className = 'card-back';
+            btn.textContent = i + 1;
+            btn.addEventListener('click', () => sendDrawAction(i));
+            drawArea.appendChild(btn);
+          }
+        } else {
+          el('turn-banner').textContent = `${turnPlayer ? turnPlayer.name : ''} のターンです…`;
+          el('action-subtitle').textContent = targetPlayer
+            ? `${targetPlayer.name} からカードを引いています。`
+            : '待機中…';
+        }
+      }
+
+      // 自分の手札
+      el('my-hand-count').textContent = `${view.myHand.length}枚`;
+      const handArea = el('my-hand-area');
+      handArea.innerHTML = '';
+      if (view.myHand.length === 0) {
+        handArea.innerHTML = '<p class="text-xs muted">手札はありません</p>';
+      } else {
+        view.myHand.forEach((c) => {
+          const tile = document.createElement('div');
+          tile.className = 'card-tile' + (c.rank === 'JOKER' ? ' joker' : '');
+          tile.innerHTML = c.rank === 'JOKER'
+            ? `<span class="suit">★</span><span class="rank" style="font-size:0.65rem;">JOKER</span>`
+            : `<span class="suit">${c.suit}</span><span class="rank">${c.rank}</span>`;
+          handArea.appendChild(tile);
+        });
+      }
+
+      // 行動ログ
+      const logBox = el('game-log-box');
+      logBox.innerHTML = '';
+      view.logs.forEach((line) => {
+        const div = document.createElement('div');
+        div.className = 'log-entry';
+        div.textContent = line;
+        logBox.appendChild(div);
+      });
+    }
+
+    function sendDrawAction(slotIndex) {
+      if (role === 'host') {
+        hostProcessDraw('host', slotIndex);
+      } else if (role === 'guest' && guestDc && guestDc.readyState === 'open') {
+        guestDc.send(JSON.stringify({ type: 'draw', slotIndex }));
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (m) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    // =========================================================================
+    // 9. イベント紐付け & 初期化
+    // =========================================================================
+    el('btn-choose-host').addEventListener('click', () => {
+      role = 'host';
+      myId = 'host';
+      myName = el('player-name-input').value.trim() || 'ホスト';
+      el('view-role').classList.add('hidden');
+      el('view-host-lobby').classList.remove('hidden');
+      setStatus('ホスト待機中', 'connected');
+      renderHostPeerList();
+    });
+
+    el('btn-choose-guest').addEventListener('click', () => {
+      role = 'guest';
+      myName = el('player-name-input').value.trim() || 'ゲスト';
+      el('view-role').classList.add('hidden');
+      el('view-guest-lobby').classList.remove('hidden');
+      setStatus('未接続（招待待ち）', 'idle');
+      updatePeerCountBadge();
+    });
+
+    el('btn-host-add-guest').addEventListener('click', hostCreateInvite);
+    el('btn-host-cancel-invite').addEventListener('click', async () => {
+      await stopScanner('host');
+      if (pendingInvite) {
+        try { pendingInvite.pc.close(); } catch (_) {}
+        pendingInvite = null;
+      }
+      el('host-invite-panel').classList.add('hidden');
+    });
+    el('btn-host-copy-offer').addEventListener('click', () => copyTextFrom('host-offer-text'));
+    el('btn-host-scan-start').addEventListener('click', () => startScanner('host'));
+    el('btn-host-scan-stop').addEventListener('click', () => stopScanner('host'));
+    el('btn-host-apply-answer').addEventListener('click', hostApplyAnswer);
+    el('btn-host-start-game').addEventListener('click', hostStartGame);
+    el('btn-host-restart').addEventListener('click', hostStartGame);
+
+    el('btn-guest-scan-start').addEventListener('click', () => startScanner('guest'));
+    el('btn-guest-scan-stop').addEventListener('click', () => stopScanner('guest'));
+    el('btn-guest-make-answer').addEventListener('click', guestCreateAnswer);
+    el('btn-guest-copy-answer').addEventListener('click', () => copyTextFrom('guest-answer-text'));
+
+    el('btn-dl-sw').addEventListener('click', () => downloadTextFile('sw.js', SW_CODE, 'text/javascript'));
+    el('btn-dl-manifest').addEventListener('click', () => downloadTextFile('manifest.json', JSON.stringify(MANIFEST_OBJ, null, 2), 'application/json'));
+
+    el('btn-reset').addEventListener('click', () => location.reload());
+
+    initPWA();
+  </script>
+</body>
+</html>
